@@ -17,11 +17,12 @@ python router.py chat
 python router.py implement
 python router.py review --avoid-pool claude
 python router.py design --hard-reason "测试困难设计路由"
-python router.py review --worker claude --workspace examples/workspace --brief examples/review.md --run --output setup-review-handoff.json
+python router.py review --worker claude --title "部署自检：准备样例复核单" --workspace examples/workspace --brief examples/review.md --run --output setup-review-handoff.json
+python router.py status --workspace examples/workspace --limit 1
 python examples/workspace/check_fixture.py
 ```
 
-最后一项应输出 `RMSE = 3.536`。核对交接单包含 `status=handoff_ready`、真实目标工作区以及完整中文任务正文。重复验收时给输出文件换一个新名字。若本机明确禁用 Claude，保留该路由被拒绝的记录，加 `--config router.example.json` 仅演练模板交接单，并将账号可用性标为未通过。
+最后一项应输出 `RMSE = 3.536`。核对交接单包含 `status=handoff_ready`、真实目标工作区以及完整中文任务正文，并在派工记录中按同一标题和编号找到它。这个步骤只演练交接单的生成和可见性。重复验收时给输出文件换一个新名字。若本机明确禁用 Claude，保留该路由被拒绝的记录，加 `--config router.example.json` 仅演练模板交接单，并将账号可用性标为未通过。
 
 ## 配置报告约定
 

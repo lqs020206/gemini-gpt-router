@@ -27,6 +27,9 @@ class RouterTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name) / "科研 项目"
         self.folder.mkdir()
+        isolated_history = patch.dict(os.environ, {"GEMINI_GPT_ROUTER_STATE_DIR": self.temp.name})
+        isolated_history.start()
+        self.addCleanup(isolated_history.stop)
         self.brief = self.folder / "任务 说明.md"
         self.content = "验证模型差异。\nLiteral: $() & |"
         self.brief.write_text(self.content, encoding="utf-8-sig")
@@ -226,7 +229,7 @@ class NativeHandoffTests(unittest.TestCase):
         self.handoff.write_text(json.dumps(self.packet, ensure_ascii=False), encoding="utf-8")
         for p in [
             patch.object(Path, "home", return_value=self.folder),
-            patch.dict(os.environ, {}, clear=True),
+            patch.dict(os.environ, {"GEMINI_GPT_ROUTER_STATE_DIR": str(self.folder / "history")}, clear=True),
             patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected external process")),
         ]:
             p.start()

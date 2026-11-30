@@ -1,13 +1,18 @@
 """Run one prepared handoff directly with the official, signed-in Antigravity CLI."""
 
 import argparse
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+from uuid import uuid4
+
+import dispatch_log
 
 
 LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -102,10 +107,13 @@ def read_handoff(path: Path) -> dict:
         raise ValueError("native_slug 应为模型 ID 字符串或 null。")
     if packet["access"] not in {"workspace-write", "read-only"}:
         raise ValueError("交接单包含未知的工作区访问模式。")
+    if packet.get("title") is not None and not isinstance(packet["title"], str):
+        raise ValueError("title 应为任务标题字符串或 null。")
     return packet
 
 
-def run_handoff(packet: dict, override: str | None, executable: str | None) -> dict:
+def run_handoff(packet: dict, override: str | None, executable: str | None, *,
+                on_launch: Callable[[str, str], None] | None = None) -> dict:
     if os.environ.get("GEMINI_ROUTER_NATIVE_CHILD") or os.environ.get("GEMINI_ROUTER_CODEX_CHILD"):
         raise ValueError("此任务已在独立工作会话内执行。")
     workspace = Path(packet["workspace"]).resolve(strict=True)
@@ -132,6 +140,8 @@ def run_handoff(packet: dict, override: str | None, executable: str | None) -> d
     if packet.get("escalation_reason"):
         prompt += "\n\n需要重点处理的难点或失败记录：" + str(packet["escalation_reason"])
     event = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+    if on_launch:
+        on_launch(slug, level)
     completed = subprocess.run(command, input=event.encode("utf-8"), capture_output=True,
                                env=env, cwd=workspace, timeout=630)
     if completed.returncode:
@@ -171,18 +181,58 @@ def main() -> int:
     parser.add_argument("--agy", help="Path to the official Antigravity CLI executable")
     parser.add_argument("--config", type=Path, help="Machine-local override for agy_path")
     args = parser.parse_args()
+    dispatch_id = None
+    tracked = False
+    warnings = []
+    attribution = {}
+
+    def record(state: str, model: str | None = None, effort: str | None = None) -> None:
+        if tracked:
+            try:
+                dispatch_log.update_dispatch(workspace, dispatch_id, state, model=model, effort=effort)
+            except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+                warnings.append(f"{state} 状态未写入本机历史（{type(exc).__name__}）")
+            except KeyboardInterrupt:
+                if state == "running":
+                    raise
+                warnings.append(f"{state} 状态写入中断")
+
+    def on_launch(slug: str, level: str) -> None:
+        attribution.update(model=slug, effort=level, model_evidence="pinned_cli_argument")
+        record("running", slug, level)
+
     try:
         from config import load_config
-        config = load_config(args.config)
         packet = read_handoff(args.handoff)
+        workspace = Path(packet["workspace"])
+        title = dispatch_log.clean_title(packet.get("title") or dispatch_log.default_title(packet["task"]))
+        attribution.update(title=title, worker=packet["worker"], model=packet["model"],
+                           effort=packet["effort"], model_evidence="route_profile")
+        try:
+            dispatch_id = dispatch_log.claim_handoff(workspace, packet.get("dispatch_id"), packet, title)
+            tracked = True
+        except (OSError, sqlite3.Error, RuntimeError) as exc:
+            dispatch_id = uuid4().hex
+            warnings.append(f"本次派工未写入本机历史（{type(exc).__name__}）")
+        config = load_config(args.config)
         if packet["worker"] in config["disabled_workers"]:
             raise ValueError(f"当前配置已禁用 {packet['worker']}。请重新选择派工路线。")
-        reply = run_handoff(packet, args.model, args.agy or config["agy_path"])
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
-        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
-        return 1
-    print(json.dumps(reply, ensure_ascii=False, indent=2))
-    return 0
+        reply = run_handoff(packet, args.model, args.agy or config["agy_path"],
+                            on_launch=on_launch)
+        record("worker_replied", reply["model"], reply["effort"])
+        code = 0
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        record("failed")
+        interrupted = isinstance(exc, KeyboardInterrupt)
+        reply = {"status": "error", "message": "用户中断了本次原生派工。" if interrupted else str(exc)}
+        code = 130 if interrupted else 1
+    reply = {**attribution, **reply}
+    if dispatch_id:
+        reply["dispatch_id"] = dispatch_id
+    if warnings:
+        reply["history_warning"] = "；".join(warnings)
+    print(json.dumps(reply, ensure_ascii=False, indent=None if code else 2), file=sys.stderr if code else sys.stdout)
+    return code
 
 
 if __name__ == "__main__":

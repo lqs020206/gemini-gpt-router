@@ -11,10 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FILES = (
     ".gitignore", "README.md", "AGENTS.md", "GEMINI.md", "方案与使用.md",
-    "router.example.json", "config.py", "router.py", "setup_router.py",
+    "router.example.json", "config.py", "router.py", "setup_router.py", "dispatch_log.py",
     "codex_worker.py", "native_handoff.py", "install_tools.py", "package_project.py",
     "examples/review.md", "examples/brief-template.md", "examples/workspace/check_fixture.py",
-    "tests/test_project.py",
+    "tests/test_project.py", "tests/test_dispatch.py",
 )
 MANIFEST = "SHA256SUMS"
 

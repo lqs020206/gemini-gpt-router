@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from collections.abc import Callable
 
 
 class CodexWorkerError(RuntimeError):
@@ -164,7 +165,7 @@ def _stop_process(process):
 
 
 def run_codex(prompt: str, *, workspace, hard=False, write=False, timeout=600,
-              model=None, effort=None, executable=None) -> str:
+              model=None, effort=None, executable=None, on_started: Callable[[], None] | None = None) -> str:
     """Run one worker, returning only its saved final answer on successful exit."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise CodexWorkerError("Codex 任务为空。")
@@ -211,6 +212,8 @@ def run_codex(prompt: str, *, workspace, hard=False, write=False, timeout=600,
             except OSError as exc:
                 raise CodexWorkerError("Codex 进程启动失败。") from exc
             try:
+                if on_started is not None:
+                    on_started()
                 process.communicate(prompt.encode("utf-8"), timeout=timeout)
             except subprocess.TimeoutExpired as exc:
                 _stop_process(process)
